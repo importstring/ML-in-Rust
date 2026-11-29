@@ -67,6 +67,7 @@ Further reading (notation and theory):
 https://arxiv.org/html/1404.7828
 */
 
+use rand::Rng;
 use std::io::IsTerminal;
 
 // These are correctness checks, NOT a dataset accuracy or a model-quality score.
@@ -125,19 +126,26 @@ fn train(data: &[([f64; 2], i32)], lr: f64, epochs: usize) -> (Perceptron, bool)
     assert!(data
         .iter()
         .all(|(x, y)| x.iter().all(|v| v.is_finite()) && (0..=1).contains(y)));
+
+    let mut rng = rand::rng();
     let mut m = Perceptron {
-        w: [0.0; 2],
+        w: std::array::from_fn(|_| rng.random_range(-0.1..0.1)),
         b: 0.0,
     };
-    for _ in 0..epochs {
-        let mut mistakes = 0;
-        for &(x, y) in data {
-            let error = y - m.predict(x);
-            for i in 0..2 {
-                m.w[i] += lr * error as f64 * x[i];
+
+    for _epoch in 0..epochs {
+        let mut mistakes: usize = 0;
+        for (x, y) in data {
+            let y = *y as f64;
+            let y_hat = m.predict(*x) as f64;
+            let error = y_hat - y;           // -1, 0, or +1
+            if error != 0.0 {
+                mistakes += 1;
+                for j in 0..2 {
+                    m.w[j] -= lr * error * x[j];
+                }
+                m.b -= lr * error;
             }
-            m.b += lr * error as f64;
-            mistakes += usize::from(error != 0);
         }
         if mistakes == 0 {
             return (m, true);
