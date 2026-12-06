@@ -481,3 +481,15 @@ $$
 $$
 
 
+<h4 style="margin-bottom:0;">Bitwise language model from scratch plan</h4>
+<p style="margin-top:0; font-size:0.85em;">
+  <em>2026-12-06 · Pt. 2 Week 3</em>
+</p>
+The plan is to do these in order. Previously I've done a SIMD merge sort—can't wait for that to come up in a technical interview—and so this shouldn't be too much of stretch. The goal is to benchmark one of these against Pytorch. 
+
+1) one complete Transformer, every smooth primitive gradient-checked, one tiny batch memorized, causal-leakage tests passing.
+2) a reproducible held-out language-model experiment and independent PyTorch parity report.
+3) cognitive-distortion classification with documented data permission, baseline, uncertainty, and errors.
+4) optimized attention and low-bit extensions, each compared with the same float baseline.
+
+I was also thinking of building some psychology addition and I definently think I will but this is a good baseline first. I was looking at specifically [this dataset](https://www.kaggle.com/datasets/fozanahmedm/cognitive-distortion-classifier/data).
