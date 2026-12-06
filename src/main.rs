@@ -1,46 +1,50 @@
 /*
-NN Chapter 04. Embedding Lookup and a Shared Convolution
-[src/bin/nn_04_representations.rs]
+NN Chapter 12. Train a Next-Token Model and Decode
+[src/bin/nn_12_language_models.rs]
 
 Goal:
-Gather token embeddings, slide a shared two-position filter, and backpropagate
-through repeated token lookups and the filter weights.
+Implement stable cross-entropy, its logit gradients, full-batch SGD, perplexity,
+temperature scaling and EOS-aware generation. Also compute a masked-position loss.
 
 Why this matters for neural networks:
-Token IDs are addresses, not numerical measurements of meaning. An embedding
-selects a row of learned parameters. A convolution reuses the same local rule
-at each position instead of assigning an unrelated rule to every location.
+A Transformer produces logits, but it still needs an objective and optimizer.
+To isolate those mechanisms without hiding a Transformer backward pass, this
+exercise trains a categorical bigram model: a learned next-token logit row per ID.
 
 Setup and dimensions:
-E: V x D embedding table; IDs: T; X=lookup(E,IDs): T x D.
-K: R x D, one filter; bias: scalar; output: T-R+1.
-This exercise uses D=2 and R=2; stride 1, valid padding, no dilation.
+V=4: BOS=0, A=1, B=2, EOS=3. Parameters W: 4 x 4.
+For previous token i, logits=W[i]; no embeddings, attention or hidden layers.
+Dataset pairs are shifted sequence positions. W starts at zero.
+The separate masked-loss example accepts per-position logits and selected indices.
 
 Equations and gradient rules:
-X[t][j] = E[ids[t]][j]
-z[t] = b + sum_r sum_j K[r][j]*X[t+r][j]
-a[t] = max(0,z[t])
-Given an incoming gradient da[t]:
-dz[t] = da[t] if z[t]>0, else 0
-dK[r][j] = sum_t dz[t]*X[t+r][j]
-dX[t+r][j] += dz[t]*K[r][j]; db = sum_t dz[t]
-dE[id][j] += dX[t][j] for every t whose id equals id.
-Repeated IDs must ACCUMULATE, not overwrite, their gradient.
+P(next=j|previous=i)=softmax(W[i])[j]
+L_i=logsumexp(W[i])-W[i][target]
+dW[i][j] += P(j|i)-1[j=target]; all other rows get no contribution
+batch_loss=sum_pairs L/N; batch_gradient=sum_pairs gradient/N
+W <- W-lr*batch_gradient
+perplexity=exp(mean_NLL), with natural logarithms
+temperature probabilities=softmax(logits/temperature), temperature>0
+masked_loss=mean NLL only over SELECTED prediction positions.
+Masked loss differs from next-token loss; it is not an autoregressive decoder.
 
 Implementation steps:
-1. Bounds-check IDs before indexing the table.
-2. Reuse K at every valid window; do not advance a separate weight matrix.
-3. Cache preactivations to choose the ReLU derivative.
-4. Scatter-add input gradients back into the embedding table.
+1. Shift a token sequence into (previous,target) pairs without wraparound.
+2. Implement logsumexp so large logits do not overflow.
+3. Accumulate all gradient rows, average once, and update.
+4. Decode by feeding each predicted token back as the next input.
+5. Stop on EOS or the token limit. Report training loss, not fabricated test accuracy.
 
 Important limitations:
-The ReLU derivative at zero is chosen as 0. Numerical gradient tests avoid that
-kink. We differentiate an explicit upstream objective sum_t upstream[t]*a[t],
-not a fictional classification task. Parameters here are fixed, not trained.
+This is a trained BIGRAM model, not a trained Transformer or BERT.
+The masked-loss helper demonstrates the selected-position objective only; it
+does not implement BERT corruption or bidirectional contextual representations.
+Greedy decoding is deterministic; temperatures are shown as distributions, not
+claimed stochastic sampling. No Adam, top-k sampling or KV cache is implemented.
 
 The jump to the next idea:
-A local filter has a bounded receptive field. A recurrent state carries a summary
-across arbitrarily many steps, introducing the temporal gradient problem.
+To scale up, replace the bigram logits with a differentiable Transformer,
+backpropagate through every block, and evaluate on genuinely held-out text.
 
 How to practice:
 - Read the brief and the function hints before the completed implementation.
@@ -49,10 +53,10 @@ How to practice:
 - These files are complete solutions, not unfinished TODO stubs.
 
 Run:
-  cargo run --bin nn_04_representations
-  cargo test --bin nn_04_representations
+  cargo run --bin nn_12_language_models
+  cargo test --bin nn_12_language_models
 Or, independently:
-  rustc --edition=2021 nn_04_representations.rs -o lesson
+  rustc --edition=2021 nn_12_language_models.rs -o lesson
   ./lesson
 
 Notes:
@@ -63,7 +67,7 @@ Notes:
 - NO_COLOR=1 disables terminal colors. Redirected output is plain text.
 
 Further reading (notation and theory):
-https://www.jmlr.org/papers/v3/bengio03a.html
+https://arxiv.org/html/1810.04805
 */
 
 use std::io::IsTerminal;
@@ -106,140 +110,203 @@ fn run_cases(cases: Vec<Case>) {
     assert_eq!(passed, cases.len(), "Correctness suite failed");
 }
 
-type Row = [f64; 2];
-fn lookup(e: &[Row], ids: &[usize]) -> Vec<Row> {
-    assert!(!e.is_empty());
-    ids.iter()
-        .map(|&i| {
-            assert!(i < e.len());
-            e[i]
-        })
-        .collect()
+type Row = [f64; 4];
+type Model = [Row; 4];
+fn probabilities(z: &Row, temp: f64) -> Row {
+    assert!(temp.is_finite() && temp > 0.0);
+    let m = z.iter().copied().fold(f64::NEG_INFINITY, f64::max); // max val in z
+    // Subtract max BEFORE dividing: avoids overflow from a large common offset.
+    let e = z.map(|v| ((v - m) / temp).exp());
+    let sum: f64 = e.iter().sum();
+    e.map(|v| v / sum)
 }
-/// Hints: output length is T-R+1; K has no time index; add b once per window.
-fn conv(x: &[Row], k: &[Row; 2], b: f64) -> (Vec<f64>, Vec<f64>) {
-    assert!(x.len() >= 2);
-    let mut z = Vec::new();
-    for t in 0..x.len() - 1 {
-        let mut value = b;
-        for r in 0..2 {
-            for j in 0..2 {
-                value += k[r][j] * x[t + r][j]
+fn nll(z: &Row, y: usize) -> f64 {
+    assert!(y < 4);
+    let m = z.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    z.iter().map(|v| (v - m).exp()).sum::<f64>().ln() + (m - z[y])
+}
+fn pairs(tokens: &[usize]) -> Vec<(usize, usize)> {
+    assert!(tokens.iter().all(|&x| x < 4));
+    tokens.windows(2).map(|w| (w[0], w[1])).collect()
+}
+fn loss(w: &Model, data: &[(usize, usize)]) -> f64 {
+    assert!(!data.is_empty());
+    data.iter().map(|&(x, y)| nll(&w[x], y)).sum::<f64>() / data.len() as f64
+}
+/// Hints: differentiate cross-entropy with respect to logits, not probabilities.
+/// Only the row selected by the previous token receives this sample's gradient.
+/// initialize g as basically the model type defined as 4x4 vector
+/// then loop through pairs of data (ids) (x,y)
+/// apply a softmax (probabilities(&w, 1.0)
+/// then apply them while subtracting -1 for the correct answer
+/// g[x][j] += p[j] - [1 | 0]
+/// Then *v
+fn gradient(w: &Model, data: &[(usize, usize)]) -> Model {
+    let mut g: Model = [[0.0; 4]; 4];
+    for &(x, y) in data {
+        let p = probabilities(&w[x], 1.0);
+        for j in 0..4 {
+            g[x][j] += p[j] - if j == y { 1.0 } else { 0.0 };
+        }
+    }
+    for row in &mut g {
+        for v in row {
+            *v /= data.len() as f64; // star because we want to chance g[row][v]
+        }
+    }
+    g
+}
+
+// initialize w as a 4x4 vector
+// loop through epochs
+// for every epoch call gradient saving the result to g
+// calculate updated wieghts with datatype "model"
+// model is a 4x4 vector
+// for every w[i][j] --> -= 0.8 * g[i][j]
+fn train(data: &[(usize, usize)], epochs: usize) -> Model {
+    let mut w = [[0.0; 4]; 4];
+    for _ in 0..epochs {
+        let g: Model = gradient(&w, data);
+        for i in 0..4 {
+            for j in 0..4 {
+                w[i][j] -= 0.8 * g[i][j];
             }
         }
-        z.push(value);
     }
-    let a = z.iter().map(|v| v.max(0.0)).collect(); // apply relu
-    (z, a)
+    w
 }
-/// Hints: overlapping windows both contribute to dX; reset gradients to zero.
-/// Mask the incoming gradient at nonpositive preactivations before accumulating.
-fn conv_backward(x: &[Row], k: &[Row; 2], b: f64, upstream: &[f64]) -> ([Row; 2], f64, Vec<Row>) {
-    let (z, _) = conv(x, k, b);
-    assert_eq!(z.len(), upstream.len());
-    let (mut dk, mut db, mut dx) = (
-        [[0.0; 2]; 2],
-        0.0,
-        vec![[0.0; 2]; x.len()],
-    );
-    for t in 0..z.len() {
-        let dz = if z[t] > 0.0 { upstream[t] } else { 0.0 }; // relu deriv
-        db += dz; // add relu deriv to
-        for r in 0..2 {
-            for j in 0..2 {
-                dk[r][j] += dz * x[t + r][j]; // window slides, x * [filter | 0.0]
-                dx[t + r][j] += dz * k[r][j] // learnable embeddings
-            }
+
+// Literally just best value in the list. Return the index
+fn greedy(z: &Row) -> usize {
+    let mut best = 0;
+    for j in 1..4 {
+        if z[j] > z[best] {
+            best = j
         }
     }
-    (dk, db, dx)
+    best
 }
-fn scatter(v: usize, ids: &[usize], dx: &[Row]) -> Vec<Row> {
-    assert_eq!(ids.len(), dx.len());
-    let mut de = vec![[0.0; 2]; v];
-    for (t, &id) in ids.iter().enumerate() {
-        assert!(id < v);
-        for j in 0..2 {
-            de[id][j] += dx[t][j]
+
+// Generate until sentence is over with "EOS" = idx 3 
+// "end of sequence" EOS
+fn generate(w: &Model, start: usize, limit: usize) -> Vec<usize> {
+    assert!(start < 4);
+    let mut out = vec![start];
+    for _ in 0..limit {
+        let previous = *out.last().unwrap();
+        if previous == 3 {
+            break;
+        }
+        let next = greedy(&w[previous]);
+        out.push(next);
+        if next == 3 {
+            break;
         }
     }
-    de
+    out
+}
+
+fn masked_loss(logits: &[Row], targets: &[usize], selected: &[usize]) -> f64 {
+    assert_eq!(logits.len(), targets.len());
+    assert!(!selected.is_empty());
+    assert!(selected.iter().all(|&i| i < logits.len()));
+    selected
+        .iter()
+        .map(|&i| nll(&logits[i], targets[i]))
+        .sum::<f64>()
+        / selected.len() as f64
 }
 
 fn cases() -> Vec<Case> {
     vec![
-        ("Lookup preserves order and repeats", || {
-            assert_eq!(
-                lookup(&[[1.0, 2.0], [3.0, 4.0]], &[1, 0, 1]),
-                vec![[3.0, 4.0], [1.0, 2.0], [3.0, 4.0]]
-            )
+        ("Sequence is shifted without wrapping EOS to BOS", || {
+            assert_eq!(pairs(&[0, 1, 2, 3]), vec![(0, 1), (1, 2), (2, 3)])
         }),
-        ("Worked convolution gives [1.5,0]", || {
-            assert_eq!(
-                conv(
-                    &[[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
-                    &[[1.0, -1.0], [0.5, 0.5]],
-                    0.0
-                )
-                    .1,
-                vec![1.5, 0.0]
-            )
+        ("Uniform NLL and perplexity", || {
+            let l = nll(&[0.0; 4], 2);
+            close(l, 4_f64.ln(), 1e-12);
+            close(l.exp(), 4.0, 1e-12)
         }),
-        ("Repeated IDs scatter-add gradients", || {
-            assert_eq!(
-                scatter(2, &[1, 1], &[[1.0, 2.0], [3.0, 4.0]]),
-                vec![[0.0, 0.0], [4.0, 6.0]]
-            )
-        }),
-        ("All four filter gradients match finite differences", || {
-            let x = [[0.2, 0.3], [0.4, 0.5], [0.6, 0.7]];
-            let k = [[0.1, 0.2], [0.3, 0.4]];
-            let u = [0.7, -0.2];
-            let (dk, _, _) = conv_backward(&x, &k, 1.0, &u);
-            let objective = |k: &[Row; 2]| {
-                conv(&x, k, 1.0)
-                    .1
-                    .iter()
-                    .zip(u)
-                    .map(|(a, b)| a * b)
-                    .sum::<f64>()
-            };
-            for r in 0..2 {
-                for j in 0..2 {
-                    let (mut a, mut b) = (k, k);
-                    a[r][j] += 1e-6;
-                    b[r][j] -= 1e-6;
-                    close(dk[r][j], (objective(&a) - objective(&b)) / 2e-6, 1e-8)
+        (
+            "Every model-logit derivative matches finite differences",
+            || {
+                let w = [[0.2, -0.1, 0.5, 0.0]; 4];
+                let d = pairs(&[0, 1, 2, 3]);
+                let g = gradient(&w, &d);
+                for i in 0..4 {
+                    for j in 0..4 {
+                        let (mut a, mut b) = (w, w);
+                        a[i][j] += 1e-6;
+                        b[i][j] -= 1e-6;
+                        close(g[i][j], (loss(&a, &d) - loss(&b, &d)) / 2e-6, 1e-8)
+                    }
                 }
-            }
+            },
+        ),
+        ("Training lowers NLL and generates the learned path", || {
+            let d = pairs(&[0, 1, 2, 3]);
+            let w = train(&d, 1500);
+            assert!(loss(&w, &d) < 0.01);
+            assert_eq!(generate(&w, 0, 10), vec![0, 1, 2, 3]);
         }),
-        ("Overlapping windows add into the middle input", || {
-            let (_, db, dx) = conv_backward(&[[1.0; 2]; 3], &[[1.0; 2]; 2], 0.0, &[1.0, 1.0]);
-            close(db, 2.0, 1e-12);
-            assert_eq!(dx, vec![[1.0; 2], [2.0; 2], [1.0; 2]]);
+        (
+            "Repeated targets learn an empirical conditional frequency",
+            || {
+                let w = train(&[(0, 1), (0, 1), (0, 1), (0, 2)], 5000);
+                let p = probabilities(&w[0], 1.0);
+                close(p[1], 0.75, 0.01);
+                close(p[2], 0.25, 0.01);
+            },
+        ),
+        (
+            "Temperature flattens probabilities but preserves argmax",
+            || {
+                let z = [-1.0, 0.0, 2.0, 0.5];
+                let cold = probabilities(&z, 0.5);
+                let hot = probabilities(&z, 2.0);
+                assert!(cold[2] > hot[2]);
+                assert_eq!(greedy(&cold), greedy(&hot));
+                close(hot.iter().sum(), 1.0, 1e-12);
+            },
+        ),
+        ("Masked loss ignores unselected positions", || {
+            let mut z = [[0.0; 4]; 3];
+            let before = masked_loss(&z, &[1, 2, 3], &[1]);
+            z[0] = [500.0, -500.0, 20.0, 30.0];
+            close(masked_loss(&z, &[1, 2, 3], &[1]), before, 0.0);
         }),
-        ("Inactive ReLU blocks the gradient", || {
-            let (dk, db, dx) = conv_backward(&[[1.0; 2]; 2], &[[1.0; 2]; 2], -10.0, &[1.0]);
-            assert_eq!(dk, [[0.0; 2]; 2]);
-            close(db, 0.0, 0.0);
-            assert_eq!(dx, vec![[0.0; 2]; 2]);
+        ("Large common logit shift preserves NLL", || {
+            close(
+                nll(&[1000.0, 1001.0, 1002.0, 1003.0], 2),
+                nll(&[0.0, 1.0, 2.0, 3.0], 2),
+                1e-12,
+            )
         }),
     ]
 }
 fn demo() {
-    let e = [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
-    let ids = [0, 1, 2, 1];
-    let x = lookup(&e, &ids);
-    let k = [[1.0, -1.0], [0.5, 0.5]];
-    let (z, a) = conv(&x, &k, 0.0);
-    let (dk, db, dx) = conv_backward(&x, &k, 0.0, &vec![1.0; a.len()]);
+    let d = pairs(&[0, 1, 2, 3]);
+    let w = train(&d, 1500);
+    let l = loss(&w, &d);
+    println!("Training NLL={l:.6}, training perplexity={:.6}", l.exp());
+    let vocab = ["BOS", "A", "B", "EOS"];
     println!(
-        "IDs={ids:?}\nEmbeddings={x:?}\nz={z:?}\na={a:?}\ndK={dk:?}, db={db}\ndE={:?}",
-        scatter(e.len(), &ids, &dx)
+        "Generated: {:?}",
+        generate(&w, 0, 10)
+            .iter()
+            .map(|&i| vocab[i])
+            .collect::<Vec<_>>()
     );
+    for t in [0.5, 1.0, 2.0] {
+        println!(
+            "temperature={t}: P(next | A)={:.6?}",
+            probabilities(&w[1], t)
+        );
+    }
+    println!("A learned next-token table, not a trained Transformer.");
 }
 fn main() {
-    println!("NN Chapter 04: Embedding Lookup and a Shared Convolution");
+    println!("NN Chapter 12: Train a Next-Token Model and Decode");
     run_cases(cases());
     println!("\nDEMONSTRATION");
     demo();
