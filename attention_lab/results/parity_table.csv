@@ -1,0 +1,33 @@
+quantity,max_abs_diff,pass
+logits,4.440892098500626e-16,True
+loss,0.0,True
+grad tok_emb,4.440892098500626e-16,True
+grad pos_emb,4.440892098500626e-16,True
+grad blocks.0.ln1_g,5.551115123125783e-17,True
+grad blocks.0.ln1_b,1.3877787807814457e-16,True
+grad blocks.0.wq,3.469446951953614e-17,True
+grad blocks.0.wk,6.938893903907228e-17,True
+grad blocks.0.wv,1.3877787807814457e-16,True
+grad blocks.0.wo,1.6653345369377348e-16,True
+grad blocks.0.ln2_g,5.551115123125783e-17,True
+grad blocks.0.ln2_b,4.163336342344337e-17,True
+grad blocks.0.w1,1.3877787807814457e-16,True
+grad blocks.0.fb1,6.938893903907228e-17,True
+grad blocks.0.w2,3.0531133177191805e-16,True
+grad blocks.0.fb2,1.942890293094024e-16,True
+grad blocks.1.ln1_g,4.336808689942018e-17,True
+grad blocks.1.ln1_b,5.551115123125783e-17,True
+grad blocks.1.wq,9.540979117872439e-18,True
+grad blocks.1.wk,1.3877787807814457e-17,True
+grad blocks.1.wv,8.326672684688674e-17,True
+grad blocks.1.wo,1.1102230246251565e-16,True
+grad blocks.1.ln2_g,2.42861286636753e-17,True
+grad blocks.1.ln2_b,2.0816681711721685e-17,True
+grad blocks.1.w1,8.326672684688674e-17,True
+grad blocks.1.fb1,2.7755575615628914e-17,True
+grad blocks.1.w2,5.551115123125783e-17,True
+grad blocks.1.fb2,1.3877787807814457e-16,True
+grad lnf_g,6.938893903907228e-17,True
+grad lnf_b,2.7755575615628914e-17,True
+grad w_lm,1.249000902703301e-16,True
+grad b_lm,4.85722573273506e-17,True
