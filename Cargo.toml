@@ -1,3 +1,6 @@
+[workspace]
+members = ["attention_lab"]
+
 [package]
 name = "nninrust"
 version = "0.1.0"
