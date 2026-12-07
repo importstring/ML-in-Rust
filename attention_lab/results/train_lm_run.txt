@@ -1,0 +1,16 @@
+file: ../Dev-Journal.md
+steps: 1000
+params: 136704
+vocab: 256
+ctx: 64
+d_model: 64
+heads: 4
+layers: 2
+ffn: 256
+batch: 4
+lr: 0.003
+init_seed: 1
+batch_seed: 123
+train_bytes: 14502
+val_bytes: 1612
+val_windows: fixed, non-overlapping, stride 64
