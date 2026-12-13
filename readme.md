@@ -1,19 +1,39 @@
-## Learning AI without Python Libraries
+# Machine Learning & Transformers from Scratch Offline
+Around last year, I got bored of calling Python libraries and calling it ML. 
+I wanted to go deeper, to learn about what all these algorithms actually did.
+A visual wasn't enough. I wanted to build these things from scratch. At that same time, 
+I realised my dev skills had atrophied with AI and even Google.
+Even just using Python, I'd recycle code, copy answers
+and call external libraries. In Rust, that wasn't an option. I wanted
+to learn to code a compiled language and Rust seemed so cool to me.
+I decided to learn it and in this repo, in the 200+ commits I've picked up
+a shiny new tool—Rust!!!
 
-So I've been doing ML projects for a while now but I've realized I've just been calling libraries and calling it machine learning. Sure it works but I'm not understanding deeply what's going on. That's why I'm learning Rust. It will force me to learn algorithms, in-depth how AI works, and fill my curiousity for the language.
+To start, I had [Perplexity](https://perplexity.ai/ "Chatbot website")
+generate some files with syntax guides at the top of the files like these:
+```rust
+// Python → Rust quick cheats
+// def add(a, b): -> fn add(a: i32, b: i32) -> i32 { a + b }
+// LUCKYNUM = 5 -> let LUCKYNUM: i32 = 5;
+// array.append(3) -> arr.push(3);
+```
 
-My final challenge will be building a neural network and I'll be working up to it by building mini projects and solving easy–hard leatcode problems.
+Then I'd go back and fourth with the compiler, offline, 
+sometimes on airplanes, and debug until either I gave up and used Google 
+and eventually got help, and then would retry again offline. I've 
+honestly just felt a lot happier and more fulfilled coding like this.
+I was always the kid asking why "for the 2 millionth time!"
 
-The plan is to turn this into this very helpful environment with hints and syntax suggestions and links to Kaggle and Leatcode to make learning Rust more fun.
+### Navigation:
 
-I'm working in `src/solutions/nn` right now!
+- `src/solutions` where I put code solutions for the problems I worked through
+  - `leatcode` — first lines of Rust solving Leetcode problems like 2sum
+  - `nn` — working my way up to building a Neural Network from scratch.
+  - `lm` — building up to the final project—attention from scratch.
+- `attention_lab` where the final attention from scratch project is
+- `attention_lab_notebook.ipynb` benchmarking `attention_lab` with Pytorch 
 
-Follow along and star!
---> can find the dev journal in root
-
-### 📌 Today's Pinned Entries
-
-
+### 📌 Pinned Entries
 
 <h4 style="margin-bottom:0;">Built a tiny language model</h4>
 <p style="margin-top:0; font-size:0.85em;">
